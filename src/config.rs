@@ -8,10 +8,16 @@ use std::{
     sync::Arc,
 };
 
-use crate::{
-    common::{self, Config},
-    constants,
-};
+use crate::{constants, common};
+
+pub trait Config: Send + Sync {
+    fn load() -> errors::Result<Self>
+    where
+        Self: Sized;
+
+    fn keeper_address(&self) -> Address;
+    fn chain_id(&self) -> u64;
+}
 
 #[derive(Debug, Clone)]
 pub struct AaveConfig {
@@ -28,7 +34,7 @@ pub struct AaveConfig {
 }
 
 impl Config for AaveConfig {
-    fn load() -> anyhow::Result<Self> {
+    fn load() -> errors::Result<Self> {
         Ok(AaveConfig {
             wallet: constants::WALLET.clone(),
             lending_pool: *constants::AAVE_V3_POOL,
@@ -56,7 +62,7 @@ impl AaveConfig {
     pub async fn populate_vdebt_tokens<M: Middleware + 'static>(
         &mut self,
         client: Arc<M>,
-    ) -> anyhow::Result<()> {
+    ) -> errors::Result<()> {
         let mut vdebt_mapping = HashMap::new();
 
         for reserve in &self.reserves {
@@ -87,7 +93,7 @@ pub struct MorphoConfig {
 }
 
 impl Config for MorphoConfig {
-    fn load() -> anyhow::Result<Self> {
+    fn load() -> errors::Result<Self> {
         let morpho_blue: Address = *constants::MORPHO_BLUE;
         let flash_liquidator: Address = *constants::FLASH_LIQUIDATOR;
         let morpho_markets = constants::MORPHO_MARKETS.clone();

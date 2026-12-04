@@ -7,17 +7,18 @@ use std::{
     },
 };
 
-use anyhow::{Context, Result};
+use errors::{Context, Result};
 use ethers::{providers::Middleware, signers::Signer, types::Address, utils::format_ether};
 use tokio::sync::watch;
 use tokio_cron_scheduler::{Job, JobScheduler};
 
 use crate::{
-    common::{self, abi_bindings::IFlashLiquidator, task_manager},
+    helpers::get_token_symbol,
+    common::abi_bindings::IFlashLiquidator,
     constants,
 };
 
-use sqlx::Row;
+use ports::HistoryRepository;
 
 /// ProfitDistributor agent with cron-based weekly execution
 ///
@@ -29,7 +30,7 @@ pub struct ProfitDistributor<M: Middleware + 'static> {
     client: Arc<M>,
     contract: Arc<IFlashLiquidator<M>>,
     running: AtomicBool,
-    pool: sqlx::Pool<sqlx::Sqlite>,
+    history_repo: Arc<dyn HistoryRepository>,
 }
 
 impl<M: Middleware + 'static> ProfitDistributor<M> {
@@ -38,13 +39,13 @@ impl<M: Middleware + 'static> ProfitDistributor<M> {
     pub fn new(
         client: Arc<M>,
         contract: Arc<IFlashLiquidator<M>>,
-        pool: sqlx::Pool<sqlx::Sqlite>,
+        history_repo: Arc<dyn HistoryRepository>,
     ) -> Self {
         Self {
             client,
             contract,
             running: AtomicBool::new(false),
-            pool,
+            history_repo,
         }
     }
 
@@ -153,7 +154,7 @@ impl<M: Middleware + 'static> ProfitDistributor<M> {
             .confirmations(Self::CONFIRMATIONS)
             .await
             .context("Refuel tx confirmation failed")?
-            .ok_or_else(|| anyhow::anyhow!("Refuel transaction dropped or reorged"))?;
+            .ok_or_else(|| errors::anyhow!("Refuel transaction dropped or reorged"))?;
 
         tracing::info!("✅ Gas refueled. Tx: {:?}", receipt.transaction_hash);
 
@@ -188,7 +189,7 @@ impl<M: Middleware + 'static> ProfitDistributor<M> {
             }
 
             let breet_addr = self.breet_address_for(asset);
-            let asset_sym = common::get_token_symbol(asset, self.client.clone()).await?;
+            let asset_sym = get_token_symbol(asset, self.client.clone()).await?;
 
             tracing::info!("💰 Distributing {} of asset {}", profit_amount, asset_sym);
 
@@ -202,7 +203,7 @@ impl<M: Middleware + 'static> ProfitDistributor<M> {
                 .confirmations(Self::CONFIRMATIONS)
                 .await
                 .context("Distribution tx dropped or reorged")?
-                .ok_or_else(|| anyhow::anyhow!("Transaction dropped or reorged"))?;
+                .ok_or_else(|| errors::anyhow!("Transaction dropped or reorged"))?;
 
             tracing::info!(
                 "✅ Distribution confirmed. Tx: {:?}",
@@ -217,21 +218,7 @@ impl<M: Middleware + 'static> ProfitDistributor<M> {
         let mut assets = HashSet::new();
 
         assets.extend(constants::PROFIT_DIST_ASSETS.iter().cloned());
-
-        let sql = "
-        SELECT profit_asset AS asset_addr FROM liquidations
-        UNION
-        SELECT collateral_asset AS asset_addr FROM liquidations";
-
-        let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
-
-        for row in rows {
-            if let Ok(addr_str) = row.try_get::<String, _>("asset_addr") {
-                if let Ok(addr) = Address::from_str(&addr_str) {
-                    assets.insert(addr);
-                }
-            }
-        }
+        assets.extend(self.history_repo.active_assets().await?);
 
         Ok(assets)
     }

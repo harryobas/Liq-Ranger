@@ -10,12 +10,12 @@ use crate::{
     },
     constants,
     watchlists::{bootstrap_state::BootstrapState, morpho_watchlist::MorphoWatchList},
+    core::types::Protocol
 };
 
-use crate::core::{
-    ports::{Bootstrap, ProtocolWatchList},
-    types::Protocol,
-};
+use ports::{Bootstrap, ProtocolWatchList};
+use errors::*;
+
 
 pub struct MorphoBootstrapAdapter<M> {
     morpho: IMorphoBlue<M>,
@@ -45,7 +45,7 @@ impl<M: Middleware + 'static> MorphoBootstrapAdapter<M> {
         &self,
         start_block: u64,
         end_block: u64,
-    ) -> anyhow::Result<(Vec<BorrowFilter>, Vec<RepayFilter>, Vec<LiquidateFilter>)> {
+    ) -> Result<(Vec<BorrowFilter>, Vec<RepayFilter>, Vec<LiquidateFilter>)> {
         let mut attempts = 0;
 
         loop {
@@ -72,8 +72,8 @@ impl<M: Middleware + 'static> MorphoBootstrapAdapter<M> {
                 repay_filter.query(),
                 liq_filter.query(),
             ) {
-                Ok(res) => return Ok(res),
-                Err(e) => {
+                std::result::Result::Ok(res) => return Ok(res),
+                std::result::Result::Err(e) => {
                     attempts += 1;
                     tracing::warn!(
                         "⚠️ Morpho RPC error [{} → {}] (attempt {}): {:?}",
@@ -83,7 +83,7 @@ impl<M: Middleware + 'static> MorphoBootstrapAdapter<M> {
                         e
                     );
                     if attempts >= 5 {
-                        return Err(anyhow::anyhow!(
+                        return Err(anyhow!(
                             "Morpho RPC failed after retries [{} → {}]: {}",
                             start_block,
                             end_block,
@@ -100,7 +100,7 @@ impl<M: Middleware + 'static> MorphoBootstrapAdapter<M> {
 
 #[async_trait::async_trait]
 impl<M: Middleware + 'static> Bootstrap for MorphoBootstrapAdapter<M> {
-    async fn run(&self) -> anyhow::Result<()> {
+    async fn run(&self) -> Result<()> {
         tracing::info!("Starting Morpho Bootstrap");
 
         let whitelist_markets = &*constants::MORPHO_MARKETS;

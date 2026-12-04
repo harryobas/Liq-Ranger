@@ -1,4 +1,4 @@
-use crate::core::ports::LendingProtocolReader;
+use ports::LendingProtocolReader;
 use crate::core::types::LiqPayload;
 use ethers::providers::Middleware;
 use futures_util::future::join_all;
@@ -6,8 +6,8 @@ use std::sync::Arc;
 use tokio::sync::{broadcast::Receiver, mpsc, watch};
 use tracing::{debug, error, info, warn};
 
-/// Execution interval in blocks (e.g., scan every 3 blocks)
-const BLOCK_INTERVAL: u64 = 3;
+/// Execution interval in blocks (e.g., scan every 2 blocks)
+const BLOCK_INTERVAL: u64 = 2;
 
 pub struct ProtocolScanner<M> {
     readers: Vec<Arc<dyn LendingProtocolReader + Send + Sync>>,
@@ -34,11 +34,11 @@ impl<M: Middleware + 'static> ProtocolScanner<M> {
         }
     }
 
-    pub async fn start(&mut self) -> anyhow::Result<()> {
+    pub async fn start(&mut self) -> errors::Result<()> {
         info!(
             block_interval = BLOCK_INTERVAL,
             readers_count = self.readers.len(),
-            "🚀 ProtocolScanner active — scanning protocols every 3 blocks"
+            "🚀 ProtocolScanner active — scanning protocols every 2 blocks"
         );
 
         let mut last_processed_block: u64 = 0;
@@ -96,7 +96,7 @@ impl<M: Middleware + 'static> ProtocolScanner<M> {
                         warn!(
                             block = block_number,
                             in_flight_tasks = tracker.len(),
-                            "⚠️ Previous 3-block scan still running! Skipping interval to prevent RPC accumulation."
+                            "⚠️ Previous 2-block scan still running! Skipping interval to prevent RPC accumulation."
                         );
                         continue;
                     }

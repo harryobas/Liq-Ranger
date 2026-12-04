@@ -1,8 +1,19 @@
 use std::sync::Arc;
+use crate::{
+    constants::PREWARM_ADDRESSES,
+    adapters::revm_simulation_adapter::RevmSimulator
+};
 
 use ethers::providers::{Middleware, PubsubClient};
 use futures_util::StreamExt;
-use tokio::sync::{broadcast::Sender, watch};
+use tokio::sync::{broadcast::{Sender, Receiver}, watch};
+
+ use alloy::{
+        network::Network,
+        providers::Provider,
+        rpc::types::Block,
+    };
+use simulation::create_snapshot;
 
 #[derive(Clone)]
 pub struct BlockWatcher<M> {
@@ -24,7 +35,7 @@ where
         }
     }
 
-    pub async fn start(mut self) -> anyhow::Result<()> {
+    pub async fn start(mut self) -> errors::Result<()> {
         // 1. Log immediately so we know the task is alive
         tracing::info!("⛓️ Block watcher task initialized");
 
@@ -79,3 +90,40 @@ where
         Ok(())
     }
 }
+
+pub async fn run_block_sync_worker<P, N>(
+    provider: Arc<P>,
+    mut block_rx: Receiver<u64>,
+    simulator: Arc<RevmSimulator<N, P>>,
+) where
+    P: Provider<N> + Clone + 'static,
+    N: Network<BlockResponse = Block> + 'static,
+{
+
+    while let Ok(block_number) = block_rx.recv().await {
+        tracing::info!(target: "block_sync", "🔄 New block detected ({block_number}). Updating REVM snapshot...");
+
+        // 1. Create a fresh state snapshot for the new block
+        match create_snapshot((*provider).clone(), block_number).await {
+            Ok(mut snapshot) => {
+                // 2. Pre-warm target accounts concurrently
+                if let Err(e) = snapshot.prewarm_snapshot(&PREWARM_ADDRESSES, provider.clone()).await {
+                    tracing::error!(target: "block_sync", "❌ Failed to pre-warm snapshot for block {block_number}: {e}");
+                    continue;
+                }
+
+                // 3. Atomically store/swap the snapshot in the RevmSimulator (via ArcSwap)
+                simulator.update_snapshot(snapshot);
+                tracing::info!(target: "block_sync", "✨ REVM snapshot successfully updated for block {block_number}");
+            }
+            Err(e) => {
+                tracing::error!(target: "block_sync", "❌ Failed to create snapshot for block {block_number}: {e}");
+            }
+        }
+    }
+}
+
+
+
+
+

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, ensure, Result};
+use errors::{anyhow, ensure, Result};
 use ethers::{
     providers::Middleware,
     types::{Address, U256},
@@ -6,11 +6,20 @@ use ethers::{
 use futures_util::future::join_all;
 use std::sync::Arc;
 
-use crate::common::{
-    abi_bindings::{ui_pool_data_provider::UserReserveData, AaveOracle, IAaveV3Pool, IERC20},
-    get_token_decimals,
-};
-use crate::constants::{ATOKENS_ADDR, BPS, HF_LIQUIDATION_THRESHOLD_BPS, WAD};
+use super::{get_token_decimals, resolve_atoken};
+
+use crate::{
+    common::{
+        abi_bindings::{
+            ui_pool_data_provider::UserReserveData,
+             AaveOracle,
+             IAaveV3Pool,
+             IERC20
+            }
+        },
+    };
+
+use crate::constants::{BPS, HF_LIQUIDATION_THRESHOLD_BPS, WAD};
 
 #[derive(Debug, Clone)]
 pub struct CollateralCandidate {
@@ -204,18 +213,6 @@ pub async fn select_collateral_candidate<M: Middleware + 'static>(
         .ok_or_else(|| anyhow!("no viable collateral candidate found for borrower {:?}", borrower))
 }
 
-async fn resolve_atoken<M: Middleware + 'static>(
-    pool: &IAaveV3Pool<M>,
-    asset: Address,
-) -> Result<Address> {
-    if let Some(addr) = ATOKENS_ADDR.get(&asset) {
-        return Ok(*addr);
-    }
-
-    let data = pool.get_reserve_data(asset).call().await?;
-    ATOKENS_ADDR.insert(asset, data.a_token_address);
-    Ok(data.a_token_address)
-}
 
 #[cfg(test)]
 mod tests {

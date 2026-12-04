@@ -4,7 +4,7 @@ use sqlx::{
 };
 use std::{str::FromStr, time::Duration};
 
-pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
+pub async fn connect(database_url: &str) -> errors::Result<SqlitePool> {
     let pool_timeout = Duration::from_secs(60);
     let pool_max_connections = 1;
 

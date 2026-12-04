@@ -7,14 +7,19 @@ use moka::future::Cache;
 use std::time::Duration;
 use tracing::{debug, error, trace, warn};
 
+use  ports::DexRouteFinder;
+use domain::MarketQuote;
+
 use crate::{
     common::abi_bindings::{
         Call3, ExactInputParams, ExactInputSingleParams, IMulticall3, IQuoterV2, ISwapRouter,
         QuoteExactInputSingleParams,
     },
     constants::{self, USDC, USDT, WETH},
-    core::{ports::DexRouteFinder, types::MarketQuote},
 };
+
+use errors::*;
+use std::result::Result as StdResult;
 
 /// Logarithmic scaling bucket to accurately group trade amounts (~10% resolution)
 #[derive(Hash, Eq, PartialEq, Clone, Debug)]
@@ -25,34 +30,29 @@ pub struct CacheKey {
 }
 
 impl CacheKey {
-    pub fn new(src_token: Address, dest_token: Address, amount: U256) -> Self {
+      pub fn new(src_token: Address, dest_token: Address, amount: U256) -> Self {
         if amount.is_zero() {
-            return Self {
-                src_token,
-                dest_token,
-                amount_bucket: 0,
-            };
+            return Self { src_token, dest_token, amount_bucket: 0 };
         }
 
-        // Zero-allocation order of magnitude + most significant digit calculation
         let bits = amount.bits() as u64;
-        let approx_magnitude = bits * 301 / 1000; // log10 approximation via bit-shift
-        let scaling_factor = U256::from(10).pow(U256::from(approx_magnitude.saturating_sub(1)));
-        let most_significant = if !scaling_factor.is_zero() {
-            (amount / scaling_factor).as_u64() % 10
+        let approx_magnitude = bits * 301 / 1000;
+
+        // MSD = amount / 10^magnitude, integer division
+        let divisor = U256::from(10).pow(U256::from(approx_magnitude));
+        let most_significant = if !divisor.is_zero() {
+            (amount / divisor).as_u64()
         } else {
             0
         };
 
+        // Bucket: magnitude × 10 + MSD, giving ~11% resolution
         let amount_bucket = (approx_magnitude * 10) + most_significant;
 
-        Self {
-            src_token,
-            dest_token,
-            amount_bucket,
-        }
+        Self { src_token, dest_token, amount_bucket }
     }
 }
+
 
 #[derive(Clone, Debug)]
 pub enum RouteTopology {
@@ -104,7 +104,7 @@ impl<M: Middleware + 'static> UniswapV3Adapter<M> {
                     }
                 }
                 RouteTopology::MultiHop { path } => {
-                    if let Ok((out, _, _, _)) = self
+                    if let StdResult::Ok((out, _, _, _)) = self
                         .quoter
                         .quote_exact_input(path.clone(), amount)
                         .call()
@@ -199,8 +199,8 @@ impl<M: Middleware + 'static> UniswapV3Adapter<M> {
 
         // C. Send Single RPC Request via Multicall3
         let aggregate_result = match self.multicall.aggregate_3(multicall_calls).call().await {
-            Ok(res) => res,
-            Err(e) => {
+            StdResult::Ok(res) => res,
+            StdResult::Err(e) => {
                 error!(target: "liq_ranger", "Multicall3 aggregate_3 failed: {:?}", e);
                 return (U256::zero(), RouteTopology::SingleHop { fee: 3000 });
             }
@@ -242,9 +242,9 @@ impl<M: Middleware + 'static> UniswapV3Adapter<M> {
                 )
             };
 
-            if let Ok(decoded) = decoded_result {
+            if let StdResult::Ok(decoded) = decoded_result {
                 if let Some(Token::Uint(amount_out)) = decoded.get(0) {
-                    if *amount_out > best_out {
+                    if amount_out > &best_out {
                         best_out = *amount_out;
                         best_topology = match &route_metadata[i] {
                             RouteMeta::SingleHop { fee } => RouteTopology::SingleHop { fee: *fee },
@@ -274,8 +274,8 @@ impl<M: Middleware + 'static> UniswapV3Adapter<M> {
         };
 
         match self.quoter.quote_exact_input_single(params).call().await {
-            Ok((amount_out, _, _, _)) => amount_out,
-            Err(e) => {
+            StdResult::Ok((amount_out, _, _, _)) => amount_out,
+            StdResult::Err(e) => {
                 trace!(target: "liq_ranger", "Single hop failed for fee {}: {:?}", fee, e);
                 U256::zero()
             }
@@ -297,7 +297,7 @@ impl<M: Middleware + 'static> DexRouteFinder for UniswapV3Adapter<M> {
         _src_decimals: u8,
         _dest_decimals: u8,
         amount: U256,
-    ) -> anyhow::Result<MarketQuote> {
+    ) -> Result<MarketQuote> {
         debug!(target: "liq_ranger", "Requesting swap quote for {:?} -> {:?}, amount {}", src_token, dest_token, amount);
 
         let hubs = [*WETH, *USDC, *USDT];
@@ -308,7 +308,7 @@ impl<M: Middleware + 'static> DexRouteFinder for UniswapV3Adapter<M> {
 
         if expected_out.is_zero() {
             error!(target: "liq_ranger", "Failed to find Uniswap V3 quote for {:?} -> {:?}", src_token, dest_token);
-            return Err(anyhow::anyhow!(
+            return Err(anyhow!(
                 "No Uniswap V3 liquidity found for pair {:?} -> {:?}",
                 src_token,
                 dest_token
@@ -328,7 +328,7 @@ impl<M: Middleware + 'static> DexRouteFinder for UniswapV3Adapter<M> {
                 self.router
                     .exact_input(params)
                     .calldata()
-                    .ok_or_else(|| anyhow::anyhow!("Failed to encode exactInput calldata"))?
+                    .ok_or_else(|| anyhow!("Failed to encode exactInput calldata"))?
             }
             RouteTopology::SingleHop { fee } => {
                 let params = ExactInputSingleParams {
@@ -343,7 +343,7 @@ impl<M: Middleware + 'static> DexRouteFinder for UniswapV3Adapter<M> {
                 self.router
                     .exact_input_single(params)
                     .calldata()
-                    .ok_or_else(|| anyhow::anyhow!("Failed to encode exactInputSingle calldata"))?
+                    .ok_or_else(||anyhow!("Failed to encode exactInputSingle calldata"))?
             }
         };
 

@@ -1,10 +1,9 @@
-// src/infrastructure/adapters/protocol_readers/morpho_adapter.rs
 
-use super::helpers::morpho_math_helpers::*;
+use crate::helpers::{morpho_math_helpers::*, get_token_decimals};
 use crate::common::abi_bindings::{IMorphoBlue, IOracle, MarketParams};
-use crate::common::get_token_decimals;
+
 use crate::config::MorphoConfig;
-use crate::core::ports::{LendingProtocolReader, ProtocolWatchList};
+use ports::{LendingProtocolReader, ProtocolWatchList};
 use crate::core::types::{
     BorrowerProfile,
     LiquidationMode,
@@ -21,6 +20,8 @@ use ethers::{
 use futures_util::stream::{self, StreamExt};
 use std::collections::HashSet;
 use std::sync::Arc;
+use errors::*;
+
 
 pub struct MorphoProtocolAdapter<M: Middleware + 'static> {
     pub morpho: IMorphoBlue<M>,
@@ -207,7 +208,7 @@ impl<M: Middleware + 'static> MorphoProtocolAdapter<M> {
 
 #[async_trait::async_trait]
 impl<M: Middleware + 'static> LendingProtocolReader for MorphoProtocolAdapter<M> {
-    async fn fetch_liquidation_candidates(&self) -> anyhow::Result<Vec<BorrowerProfile>> {
+    async fn fetch_liquidation_candidates(&self) -> Result<Vec<BorrowerProfile>> {
         let tracked_identities = self.watchlist.snapshot();
         if tracked_identities.is_empty() {
             tracing::info!("Morpho Liquidator: Watchlist is empty");
@@ -237,34 +238,6 @@ impl<M: Middleware + 'static> LendingProtocolReader for MorphoProtocolAdapter<M>
         "morpho"
     }
 
-    async fn refresh_borrower(&self, identity: &str) -> anyhow::Result<BorrowerProfile> {
-        // Rapidly verify position state
-        if let Ok(TrackerIdentity::MorphoBlue {
-            market_id,
-            borrower,
-        }) = identity.parse::<TrackerIdentity>()
-        {
-            let (_, borrow_shares, _) = self
-                .morpho
-                .position(market_id.to_fixed_bytes(), borrower)
-                .call()
-                .await
-                .map_err(|e| anyhow::anyhow!("RPC error checking Morpho position: {:?}", e))?;
-
-            if borrow_shares == 0 {
-                anyhow::bail!("Borrower {:?} has no outstanding debt shares", borrower);
-            }
-        }
-
-        Self::evaluate_target(
-            identity.to_string(),
-            self.morpho.clone(),
-            self.client.clone(),
-            self.config.clone(),
-        )
-        .await
-        .ok_or_else(|| {
-            anyhow::anyhow!("Position no longer liquidatable for identity: {}", identity)
-        })
-    }
 }
+
+

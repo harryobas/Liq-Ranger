@@ -7,13 +7,19 @@ use tokio::sync::{mpsc, watch};
 
 use futures_util::{stream, StreamExt};
 
-use crate::common::{abi_bindings::IMorphoBlue, has_outstanding_debt_morpho, AdminCmd};
+use crate::{
+    common::abi_bindings::IMorphoBlue,
+    helpers::has_outstanding_debt_morpho,
+    core::types::AdminCmd
+};
 
 use crate::{
     config::MorphoConfig,
-    core::{ports::ProtocolWatchList, types::TrackerIdentity},
+    core::types::TrackerIdentity,
     watchlists::morpho_watchlist::MorphoWatchList,
 };
+
+use ports::ProtocolWatchList;
 
 use std::str::FromStr;
 
@@ -42,7 +48,7 @@ impl<M: Middleware + Send + Sync + 'static> MorphoWatchListUpdater<M> {
         }
     }
 
-    pub async fn start(mut self) -> anyhow::Result<()> {
+    pub async fn start(mut self) -> errors::Result<()> {
         tracing::info!("📡 MorphoWatchListUpdater started");
         let borrow_filter = self.morpho.borrow_filter();
         let repay_filter = self.morpho.repay_filter();
@@ -118,7 +124,7 @@ impl<M: Middleware + Send + Sync + 'static> MorphoWatchListUpdater<M> {
         Ok(())
     }
 
-    async fn add_borrow(&self, borrower: Address, market: H256) -> anyhow::Result<()> {
+    async fn add_borrow(&self, borrower: Address, market: H256) -> errors::Result<()> {
         let identity = TrackerIdentity::MorphoBlue {
             borrower,
             market_id: market,
@@ -135,7 +141,7 @@ impl<M: Middleware + Send + Sync + 'static> MorphoWatchListUpdater<M> {
         Ok(())
     }
 
-    async fn remove_if_cleared(&self, borrower: Address, market: H256) -> anyhow::Result<()> {
+    async fn remove_if_cleared(&self, borrower: Address, market: H256) -> errors::Result<()> {
         let identity = TrackerIdentity::MorphoBlue {
             borrower,
             market_id: market,
@@ -145,7 +151,7 @@ impl<M: Middleware + Send + Sync + 'static> MorphoWatchListUpdater<M> {
         Self::check_and_remove_by_identity(&identity, &self.morpho, &self.watch_list).await
     }
 
-    async fn prune_watchlist(&self) -> anyhow::Result<()> {
+    async fn prune_watchlist(&self) -> errors::Result<()> {
         tracing::info!("🔍 Pruning Morpho watchlist...");
 
         // Snapshot yields Vec<String> of tracked identities
@@ -178,7 +184,7 @@ impl<M: Middleware + Send + Sync + 'static> MorphoWatchListUpdater<M> {
         identity: &str,
         morpho: &Arc<IMorphoBlue<M>>,
         watch_list: &Arc<MorphoWatchList>,
-    ) -> anyhow::Result<()> {
+    ) -> errors::Result<()> {
         let parsed = TrackerIdentity::from_str(identity)?;
 
         if let TrackerIdentity::MorphoBlue {

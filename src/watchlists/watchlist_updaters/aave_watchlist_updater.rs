@@ -1,18 +1,17 @@
-use anyhow::Result;
+use errors::Result;
 use ethers::{providers::Middleware, types::Address};
 use futures_util::{stream, StreamExt};
 use std::{str::FromStr, sync::Arc};
 use tokio::sync::{mpsc, watch};
 
 use crate::{
-    common::{
-        abi_bindings::{IAaveV3Pool, IAaveV3PoolEvents},
-        has_outstanding_debt, AdminCmd,
-    },
+    common::{abi_bindings::{IAaveV3Pool, IAaveV3PoolEvents}},
+    helpers::has_outstanding_debt,
     config::AaveConfig,
-    core::{ports::ProtocolWatchList, types::TrackerIdentity},
+    core::types::{TrackerIdentity, AdminCmd},
     watchlists::aave_watchlist::AaveWatchList,
 };
+use ports::ProtocolWatchList;
 
 pub struct AaveWatchListUpdater<M: Middleware + 'static> {
     watch_list: Arc<AaveWatchList>,

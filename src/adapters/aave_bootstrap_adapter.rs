@@ -12,10 +12,10 @@ use crate::{
     watchlists::{aave_watchlist::AaveWatchList, bootstrap_state::BootstrapState},
 };
 
-use crate::core::{
-    ports::{Bootstrap, ProtocolWatchList},
-    types::Protocol,
-};
+use crate::core::types::Protocol;
+
+use ports::{Bootstrap, ProtocolWatchList};
+use errors::*;
 
 pub struct AaveBootstrapAdapter<M> {
     aave: IAaveV3Pool<M>,
@@ -45,7 +45,7 @@ impl<M: Middleware + 'static> AaveBootstrapAdapter<M> {
         &self,
         start_block: u64,
         end_block: u64,
-    ) -> anyhow::Result<(
+    ) -> Result<(
         Vec<BorrowFilter>,
         Vec<RepayFilter>,
         Vec<LiquidationCallFilter>,
@@ -76,7 +76,7 @@ impl<M: Middleware + 'static> AaveBootstrapAdapter<M> {
                 repay_filter.query(),
                 liq_filter.query(),
             ) {
-                Ok(res) => return Ok(res),
+                std::result::Result::Ok(res) => return Ok(res),
                 Err(e) => {
                     attempts += 1;
                     tracing::warn!(
@@ -87,7 +87,7 @@ impl<M: Middleware + 'static> AaveBootstrapAdapter<M> {
                         e
                     );
                     if attempts >= 5 {
-                        return Err(anyhow::anyhow!(
+                        return Err(anyhow!(
                             "Aave RPC failed after retries [{} → {}]: {}",
                             start_block,
                             end_block,
@@ -104,7 +104,7 @@ impl<M: Middleware + 'static> AaveBootstrapAdapter<M> {
 
 #[async_trait::async_trait]
 impl<M: Middleware + 'static> Bootstrap for AaveBootstrapAdapter<M> {
-    async fn run(&self) -> anyhow::Result<()> {
+    async fn run(&self) -> Result<()> {
         tracing::info!("Starting aave bootstrap");
         let whitelist_reserves = &*constants::AAVE_RESERVES;
         let last_block = self.state.load_last_block(Protocol::Aave).await?;

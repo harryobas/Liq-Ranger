@@ -1,0 +1,11 @@
+[package]
+name = "ports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+errors = { workspace = true }
+async-trait = { workspace = true }
+ethers = {workspace = true}
+domain = { workspace = true }
+

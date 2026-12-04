@@ -1,9 +1,15 @@
-use crate::common::{
+use crate::{
+    helpers::{get_token_decimals, get_token_symbol},
+    core::types::{LiquidationRecord, DistributionRecord},
+    common::{
     abi_bindings::{
-        IFlashLiquidator, IFlashLiquidatorEvents, PositionLiquidatedFilter, ProfitDistributedFilter,
-    },
-    get_token_decimals, get_token_symbol, DistributionRecord, LiquidationRecord,
+        IFlashLiquidator,
+        IFlashLiquidatorEvents,
+        PositionLiquidatedFilter,
+        ProfitDistributedFilter,
+    }}
 };
+
 use ethers::{
     providers::Middleware,
     types::{Address, U256},
@@ -12,9 +18,14 @@ use futures_util::{self, StreamExt};
 use std::sync::Arc;
 use tokio::sync::watch;
 
+use errors::*;
+
+use ports::HistoryRepository;
+
 pub struct LiqDataExtractor<M: Middleware + 'static> {
     flash_liquidator: Arc<IFlashLiquidator<M>>,
-    db_pool: sqlx::SqlitePool,
+   // db_pool: sqlx::SqlitePool,
+   history_repo: Arc<dyn HistoryRepository>,
     shutdown: watch::Receiver<bool>,
     provider: Arc<M>,
 }
@@ -22,19 +33,21 @@ pub struct LiqDataExtractor<M: Middleware + 'static> {
 impl<M: Middleware + 'static> LiqDataExtractor<M> {
     pub fn new(
         flash_liquidator: Arc<IFlashLiquidator<M>>,
-        db_pool: sqlx::SqlitePool,
+        //db_pool: sqlx::SqlitePool,
+        history_repo: Arc<dyn HistoryRepository>,
         shutdown: watch::Receiver<bool>,
         provider: Arc<M>,
     ) -> Self {
         Self {
             flash_liquidator,
-            db_pool,
+            //db_pool
+            history_repo,
             shutdown,
             provider,
         }
     }
 
-    pub async fn start(mut self) -> anyhow::Result<()> {
+    pub async fn start(mut self) -> errors::Result<()> {
         tracing::info!("📡 LiqDataExtractor started");
 
         let events = self.flash_liquidator.events();
@@ -51,7 +64,7 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
                 // 🟢 Incoming Event Stream
                 evt = event_stream.next() => {
                     match evt {
-                        Some(Ok((event, meta))) => {
+                        Some(std::result::Result::Ok((event, meta))) => {
                             tracing::info!("🔔 New event indexed: {:?}", event);
                             let tx_hash = format!("{:#x}", meta.transaction_hash);
                             let block_number = meta.block_number.as_u64() as i64;
@@ -79,7 +92,7 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
         evt: IFlashLiquidatorEvents,
         tx_hash: String,
         block_number: i64,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         match evt {
             IFlashLiquidatorEvents::PositionLiquidatedFilter(e) => {
                 self.handle_liquidation_event(e, &tx_hash, block_number)
@@ -97,7 +110,7 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
         evt: PositionLiquidatedFilter,
         tx_hash: &str,
         block_number: i64,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         let timestamp = evt.timestamp.as_u64() as i64;
         let borrower = evt.borrower;
         let collateral_asset = evt.collateral_asset;
@@ -135,7 +148,8 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
             block_number,
         };
 
-        record.save(&self.db_pool).await?;
+        //record.save(&self.db_pool).await?;
+        self.history_repo.save_liquidation(record).await?;
         tracing::info!("💾 Stored liquidation record for tx {}", tx_hash);
 
         Ok(())
@@ -145,7 +159,7 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
         &self,
         evt: ProfitDistributedFilter,
         tx_hash: &str,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         let timestamp = evt.timestamp.as_u64() as i64;
         let asset = evt.asset;
 
@@ -156,7 +170,7 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
         let owner_share = self.compute_amount(evt.owner_share, asset).await?;
         let breet_share = self.compute_amount(evt.breet_share, asset).await?;
 
-        let amount = owner_share + breet_share;
+        let amount = self.compute_amount(evt.total_profit, asset).await?;
 
         let record = DistributionRecord {
             timestamp,
@@ -168,13 +182,14 @@ impl<M: Middleware + 'static> LiqDataExtractor<M> {
             amount,
         };
 
-        record.save(&self.db_pool).await?;
+        //record.save(&self.db_pool).await?;
+        self.history_repo.save_distribution(record).await?;
         tracing::info!("💾 Stored distribution record for tx {}", tx_hash);
 
         Ok(())
     }
 
-    async fn compute_amount(&self, raw_amount: U256, asset: Address) -> anyhow::Result<f64> {
+    async fn compute_amount(&self, raw_amount: U256, asset: Address) -> Result<f64> {
         let decimals = get_token_decimals(asset, self.provider.clone())
             .await
             .unwrap_or_else(|_| 18);

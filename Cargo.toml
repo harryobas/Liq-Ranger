@@ -1,5 +1,14 @@
 [package]
 name = "liq-ranger"
+version.workspace = true
+edition.workspace = true
+authors = ["harry obaseki <harryobas@gmail.com>"]
+
+[workspace]
+resolver = "2"
+members = ["components/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 
@@ -12,16 +21,20 @@ name = "liq-ranger"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1.0.98"
+errors.workspace = true
+ethers.workspace = true
+domain.workspace = true
+ports.workspace = true
+simulation.workspace = true
+
 dotenv = "0.15.0"
-ethers = {version = "2.0.14", features = ["rustls","ws"] }
 reqwest = {version = "0.12.20", default-features = false, features = ["json", "rustls-tls"]}
-serde = { version = "1.0.219", features = ["derive"] }
+serde.workspace = true
 serde_json = "1.0.140"
-tokio = { version = "1.45.1", features = ["full"] }
+tokio .workspace = true
 env_logger = "0.11.8"
-futures-util = "0.3.31"
-async-trait = "0.1.89"
+futures-util.workspace = true
+async-trait.workspace = true
 once_cell = "1.21.3"
 dashmap = "6.1.0"
 sled = "0.34.7"
@@ -35,29 +48,31 @@ chrono = { version = "0.4", features = ["serde"] }
 url = "2.5.8"
 backoff = { version = "0.4", features = ["tokio"] }
 moka = { version = "0.12", features = ["future"] }
-revm = { version = "3.5.0", features = ["std", "serde", "ethersdb"] }
+revm.workspace = true
+alloy.workspace = true
 hex = "0.4.3"
+arc-swap = "1.9.5"
+
+
+[workspace.dependencies]
+async-trait = "0.1.92"
+futures-util = "0.3.34"
+tokio = { version = "1.45.1", features = ["full"] }
+ethers = { version = "2.0.14", features = ["rustls", "ws"] }
+serde = { version = "1.0.229", features = ["derive"] }
+revm = { version = "43.0.0", default-features = false, features = ["std", "alloydb"] }
+alloy = { version = "2.4.1", features = ["full", "node-bindings"] }
+ports = { path = "components/ports" }
+errors = { path = "components/errors" }
+domain = { path = "components/domain" }
+simulation = { path = "components/simulation" }
+
+
 
 [dev-dependencies]
 tempfile = "3.23.0"
 
 [profile.release]
-# 1. Level 'z' aggressively optimizes for binary size.
-# Alternative: 's' for size-conscious but slightly faster execution.
-opt-level = 3
-
-# 2. Enables "Link Time Optimization" to remove dead code across crates.
-# Use "fat" for maximum cross-crate optimization.
-lto = "thin"
-
-# 3. Reduces parallel processing to allow the compiler to see the whole program.
-# Greatly improves code reduction, but makes compilation slower.
+lto = true
 codegen-units = 1
-
-# 4. Removes debug symbols and symbol tables automatically.
-# This is usually the single biggest size saver.
 strip = true
-
-# 5. Removes "unwinding" logic (no stack traces on panic).
-# Smaller binary, but the bot will immediately abort on error.
-panic = "abort"

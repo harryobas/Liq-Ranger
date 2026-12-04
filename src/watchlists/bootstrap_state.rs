@@ -1,4 +1,4 @@
-use anyhow::Result;
+use errors::Result;
 use sled::{Db, Tree};
 use std::sync::Arc;
 

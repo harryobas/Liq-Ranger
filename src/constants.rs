@@ -1,6 +1,6 @@
 use ethers::{
     signers::{LocalWallet, Signer},
-    types::{Address, Bytes, H256, U256},
+    types::{Address, H256, U256},
     utils::parse_ether,
 };
 use once_cell::sync::Lazy;
@@ -11,11 +11,14 @@ use tokio::{sync::Mutex, task::JoinHandle};
 use dashmap::DashMap;
 use std::env;
 
+use alloy::primitives::Address as AlloyAddress;
+
 // Shared
 pub const CHAIN_ID: u64 = 137;
 pub const SLED_PATH: &str = "./data/sled_db";
 pub const LIQ_EXECUTOR_INTERVAL: u64 = 10;
 pub const PRUNE_INTERVAL: u64 = 50;
+pub const CONCURRENCY_LIMIT: usize = 10;
 
 pub static DATABASE_URL: Lazy<String> = Lazy::new(|| {
     env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://./data/history.db".to_string())
@@ -40,11 +43,6 @@ pub static UNISWAPV3_ROUTER_02: Lazy<Address> =
 pub static MULTICALL3_ADDRESS: Lazy<Address> =
     Lazy::new(|| Address::from_str("0xcA11bde05977b3631167028862bE2a173976CA11").expect("failed"));
 
-pub static LIQ_BYTECODE: Lazy<Bytes> = Lazy::new(|| {
-    let bytecode_str = include_str!("./abis/liquidator/flash_liquidator.bin");
-    Bytes::from_str(bytecode_str).unwrap_or(Bytes::new())
-});
-
 pub static USDC: Lazy<Address> =
     Lazy::new(|| Address::from_str("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359").expect("Failed"));
 pub static USDT: Lazy<Address> =
@@ -65,6 +63,7 @@ pub static PROFIT_DIST_ASSETS: Lazy<Vec<Address>> = Lazy::new(|| {
     let mut profit_assets: Vec<Address> = AAVE_RESERVES.iter().cloned().collect();
     if !profit_assets.contains(&WPOL) {
         profit_assets.push(*WPOL);
+
     }
 
     profit_assets
@@ -113,16 +112,9 @@ pub static MORPHO_MARKETS: Lazy<HashSet<H256>> = Lazy::new(|| {
     [
         "0x1cfe584af3db05c7f39d60e458a87a8b2f6b5d8c6125631984ec489f1d13553b",
         "0x2476bb905e3d94acd7b402b3d70d411eeb6ace82afd3007da69a0d5904dfc998",
-        "0x1947267c49c3629c5ed59c88c411e8cf28c4d2afdb5da046dc8e3846a4761794",
-        "0x7506b33817b57f686e37b87b5d4c5c93fdef4cffd21bbf9291f18b2f29ab0550",
         "0x267f344f5af0d85e95f253a2f250985a9fb9fca34a3342299e20c83b6906fc80",
-        "0xa5b7ae7654d5041c28cb621ee93397394c7aee6c6e16c7e0fd030128d87ee1a3",
-        "0x41e537c46cc0e2f82aa69107cd72573f585602d8c33c9b440e08eaba5e8fded1",
-        "0x96e62bd75493006b81dae51d5db3c5af4b3ced65133dab60e70df9dc8e38bf2c",
         "0xb8ae474af3b91c8143303723618b31683b52e9c86566aa54c06f0bc27906bcae",
-        "0x28d8d92f5392c1b26e82dcbec25949ed028ea5b99d5a929ce485f0fd88e47fcc",
-        "0x01550b8779f4ca978fc16591537f3852c02c3491f597db93d9bb299dcbf5ddbe",
-        "0xa932e0d8a9bf52d45b8feac2584c7738c12cf63ba6dff0e8f199e289fb5ca9bb",
+        "0x01550b8779f4ca978fc16591537f3852c02c3491f597db93d9bb299dcbf5ddbe"
     ]
     .into_iter()
     .map(|s| H256::from_str(s).expect("invalid Morpho market id"))
@@ -156,6 +148,26 @@ pub static AAVE_RESERVES: Lazy<HashSet<Address>> = Lazy::new(|| {
 });
 
 pub static ATOKENS_ADDR: Lazy<DashMap<Address, Address>> = Lazy::new(|| DashMap::new());
+
+pub static PREWARM_ADDRESSES: Lazy<Vec<AlloyAddress>> = Lazy::new(|| {
+    [
+        *FLASH_LIQUIDATOR,
+        *UNISWAPV3_QUOTER_V2,
+        *UNISWAPV3_ROUTER_02,
+        *MULTICALL3_ADDRESS,
+        *AAVE_V3_POOL,
+        *AAVE_ORACLE,
+        *POOL_ADDRESS_PROVIDER,
+        *UIPOOL_DATA_PROVIDER,
+        *MORPHO_BLUE,
+        WALLET.address(),
+    ]
+    .into_iter()
+    .map(|addr| AlloyAddress::from_slice(addr.as_bytes()))
+    .collect()
+});
+
+
 
 //helpers
 

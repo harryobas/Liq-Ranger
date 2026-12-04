@@ -1,4 +1,4 @@
-use crate::common::AdminCmd;
+use crate::core::types::AdminCmd;
 use crate::constants;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -27,7 +27,7 @@ impl WatchListPruner {
         }
     }
 
-    pub async fn start(&mut self) -> anyhow::Result<()> {
+    pub async fn start(&mut self) -> errors::Result<()> {
         tracing::info!(
             "📡 WatchListPruner started (every {} blocks)",
             self.interval
@@ -69,7 +69,7 @@ impl WatchListPruner {
 
                         Err(RecvError::Closed) => {
                             tracing::error!("❌ Block stream closed");
-                            return Err(anyhow::anyhow!("Block stream closed"));
+                            return Err(errors::anyhow!("Block stream closed"));
                         }
                     }
                 }

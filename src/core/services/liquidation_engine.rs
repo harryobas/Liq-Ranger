@@ -1,9 +1,9 @@
-use crate::common::get_token_symbol;
-use crate::core::ports::{DexRouteFinder, EvmSimulator, LiquidationContract};
+use crate::helpers::{get_token_symbol, format_token_amount};
+use ports::{DexRouteFinder, EvmSimulator, LiquidationContract};
 use crate::core::types::{BorrowerProfile, LiqPayload, LiquidationJob, MarketQuote, TxPayload};
 use std::sync::Arc;
 use std::time::Instant;
-use ethers::providers::Middleware;
+use ethers::{providers::Middleware};
 use tokio::sync::{mpsc, watch, Semaphore};
 use tracing::{error, info, warn};
 
@@ -30,7 +30,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
         }
     }
 
-    /// Spawns the background execution engine task consuming LiqPayload items from the mpsc channel
+    // Spawns the background execution engine task consuming LiqPayload items from the mpsc channel
     pub fn start_pipeline(
         self: Arc<Self>,
         mut payload_rx: mpsc::Receiver<LiqPayload>,
@@ -73,7 +73,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
         });
     }
 
-    /// Main orchestration pipeline: Validates -> Quotes -> Checks Profit -> Simulates -> JIT Refreshes -> Executes
+    // Main orchestration pipeline: Validates -> Quotes -> Checks Profit -> Simulates -> Executes
     async fn process_payload(&self, payload: LiqPayload) {
         let start_time = Instant::now();
         let profile = &payload.profile;
@@ -97,32 +97,27 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
         );
 
 
-        // Step 0: Basic Parameter Guard
+        // Basic Parameter Guard
         if !Self::validate_profile(profile, &coll_sym, &debt_sym) {
             return;
         }
 
 
-        // Step 1 & 2: Swap Quote & Economic Guard
+        // Swap Quote & Economic Guard
         let quote = match self.fetch_and_validate_quote(profile, &coll_sym, &debt_sym).await {
             Some(q) => q,
             None => return,
         };
 
-        let mut job = self.build_liquidation_job(profile, &quote);
+        let job = self.build_liquidation_job(profile, &quote);
 
         // Step 3: EVM Simulation
-        let mut gas_used = match self.simulate_job(payload.block_number, &job, &debt_sym, profile.dest_decimals).await {
+        let gas_used = match self.simulate_job(payload.block_number, &job, &debt_sym, profile.dest_decimals).await {
             Some(gas) => gas,
             None => return,
         };
 
-        // Step 4: JIT State Refresh Guard
-        if !self.jit_refresh_guard(&payload, &mut job, &mut gas_used, &debt_sym, profile.dest_decimals).await {
-            return;
-        }
-
-        // Step 5: Broadcast Transaction
+        // Broadcast Transaction
         self.execute_liquidation(&job, gas_used, start_time, payload.reader.name(), &debt_sym, profile.dest_decimals).await;
     }
 
@@ -131,7 +126,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
     // Private Helper Functions
     // =========================================================================
 
-    /// Step 0: Guard against zero amounts or malformed profiles
+    // Guard against zero amounts or malformed profiles
     fn validate_profile(profile: &BorrowerProfile, coll_sym: &str, debt_sym: &str) -> bool {
         if profile.seize_amount.is_zero() || profile.debt_to_cover.is_zero() {
             let seize_fmt = format_token_amount(profile.seize_amount, profile.src_decimals, coll_sym);
@@ -149,7 +144,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
     }
 
 
-    /// Step 1 & 2: Fetches DEX quote and enforces the profitability threshold
+    // Fetches DEX quote and enforces the profitability threshold
     async fn fetch_and_validate_quote(
         &self,
         profile: &BorrowerProfile,
@@ -221,7 +216,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
     }
 
 
-    /// Constructs the initial LiquidationJob payload
+    // Constructs the initial LiquidationJob payload
     fn build_liquidation_job(&self, profile: &BorrowerProfile, quote: &MarketQuote) -> LiquidationJob {
         LiquidationJob {
             borrower: profile.address.clone(),
@@ -241,7 +236,7 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
         }
     }
 
-    /// Step 3: Runs EVM fork simulation against the target block number
+    //  Runs EVM fork simulation against the target block number
     async fn simulate_job(
         &self,
         block_number: u64,
@@ -255,93 +250,44 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
             "Starting EVM simulation"
         );
 
-        match self.simulator.simulate_liquidation(block_number, job).await {
-            Ok(gas) => {
-                let profit = job.min_amt_out.saturating_sub(job.debt_to_cover);
-                let profit_fmt = format_token_amount(profit, debt_decimals, debt_sym);
-                info!(
-                    borrower = %job.borrower,
-                    gas = gas,
-                    profit = %profit_fmt,
-                    "Simulation complete"
-                );
-                Some(gas)
-            }
+        let call_data = self.liquidator.build_call_data(job.clone()).ok()?;
+
+        let result = match  self.simulator.simulate_liquidation(call_data).await{
+            Ok(r) => r,
             Err(e) => {
                 warn!(
-                    borrower = %job.borrower,
-                    error = ?e,
-                    "❌ Rejected: Simulation reverted"
+                borrower = %job.borrower,
+                error = ?e,
+                "❌ Simulation call failed (not a revert, an RPC error)"
                 );
-                None
+                return None;
             }
-        }
+        };
+        if result.success {
+            let profit = job.min_amt_out.saturating_sub(job.debt_to_cover);
+            let profit_fmt = format_token_amount(profit, debt_decimals, debt_sym);
+            info!(
+                borrower = %job.borrower,
+                gas = result.gas_used,
+                profit = %profit_fmt,
+                "Simulation complete"
+            );
+            return Some(result.gas_used);
+            }else{
+                let revert_reason = result
+                    .revert_reason
+                    .unwrap_or_else(|| "Unknown revert (no reason provided)".to_string() );
+                 warn!(
+                    borrower = %job.borrower,
+                    revert_reason = %revert_reason,
+                    "❌ Simulation reverted"
+                );
+                return None;
+            }
+
     }
 
 
-    /// Step 4: Re-queries protocol state directly via `payload.reader` to detect and handle state changes
-    async fn jit_refresh_guard(
-        &self,
-        payload: &LiqPayload,
-        job: &mut LiquidationJob,
-        gas_used: &mut u64,
-        debt_sym: &str,
-        debt_decimals: u8,
-    ) -> bool {
-        match payload.reader.refresh_borrower(&job.identity).await {
-            Ok(refreshed) => {
-                let state_changed = refreshed.debt_to_cover != job.debt_to_cover
-                    || refreshed.seize_amount != job.seize_amount;
-
-                if !state_changed {
-                    return true;
-                }
-
-                let old_debt_fmt = format_token_amount(job.debt_to_cover, debt_decimals, debt_sym);
-                let new_debt_fmt = format_token_amount(refreshed.debt_to_cover, debt_decimals, debt_sym);
-
-                info!(
-                    borrower = %job.borrower,
-                    old_debt = %old_debt_fmt,
-                    new_debt = %new_debt_fmt,
-                    "🔄 State shift detected! Fast-path re-quote & re-simulation"
-                );
-
-                match try_revalidate_and_simulate(
-                    self.dex_finder.as_ref(),
-                    self.simulator.as_ref(),
-                    payload.block_number,
-                    refreshed,
-                    job.clone(),
-                )
-                .await
-                {
-                    Ok(updated_payload) => {
-                        *job = updated_payload.job;
-                        *gas_used = updated_payload.gas_used;
-                        info!(borrower = %job.borrower, "Re-validation successful");
-                        true
-                    }
-                    Err(e) => {
-                        warn!(
-                            borrower = %job.borrower,
-                            error = ?e,
-                            "🛑 Re-validation failed. Dropping transaction."
-                        );
-                        false
-                    }
-                }
-            }
-            Err(e) => {
-                warn!(
-                    borrower = %job.borrower,
-                    error = ?e,
-                    "🛑 Refresh failed or position healthy/closed. Aborting broadcast."
-                );
-                false
-            }
-        }
-    }
     /// Step 5: Submits execution transaction to on-chain liquidator contract
     async fn execute_liquidation(
         &self,
@@ -386,66 +332,3 @@ impl<M: Middleware + 'static> PipelineEngine<M> {
     }
 }
 
-/// Standalone re-validation helper
-async fn try_revalidate_and_simulate(
-    dex_finder: &dyn DexRouteFinder,
-    simulator: &dyn EvmSimulator,
-    _block_number: u64,
-    refreshed: BorrowerProfile,
-    mut job: LiquidationJob,
-) -> anyhow::Result<TxPayload> {
-    let new_quote = dex_finder
-        .get_swap_quote(
-            refreshed.collateral_asset,
-            refreshed.debt_asset,
-            refreshed.src_decimals,
-            refreshed.dest_decimals,
-            refreshed.seize_amount,
-        )
-        .await?;
-
-    if new_quote.min_amt_out < refreshed.debt_to_cover {
-        anyhow::bail!("Refreshed quote below debt to cover");
-    }
-
-    job.debt_to_cover = refreshed.debt_to_cover;
-    job.seize_amount = refreshed.seize_amount;
-    job.repaid_shares = refreshed.repaid_shares;
-    job.seized_assets = refreshed.seized_assets;
-    job.min_amt_out = new_quote.min_amt_out;
-    job.swap_target = new_quote.swap_target;
-    job.swap_proxy = new_quote.token_transfer_proxy;
-    job.swap_data = new_quote.swap_data;
-
-    let gas_used = simulator.simulate_liquidation(0, &job).await?;
-
-    Ok(TxPayload { job, gas_used })
-}
-
-use ethers::{utils::format_units, types::U256};
-
-fn format_token_amount(amount: U256, decimals: u8, symbol: &str) -> String {
-    if amount.is_zero() {
-        return format!("0 {}", symbol);
-    }
-
-    match format_units(amount, decimals as u32) {
-        Ok(formatted) => {
-            // Trim to max 4 decimal places for clean log scannability
-            let formatted_str = if let Some((integer, fractional)) = formatted.split_once('.') {
-                let truncated = &fractional[..fractional.len().min(4)];
-                let trimmed = truncated.trim_end_matches('0');
-                if trimmed.is_empty() {
-                    integer.to_string()
-                } else {
-                    format!("{}.{}", integer, trimmed)
-                }
-            } else {
-                formatted
-            };
-
-            format!("{} {}", formatted_str, symbol)
-        }
-        Err(_) => format!("{} {}", amount, symbol),
-    }
-}

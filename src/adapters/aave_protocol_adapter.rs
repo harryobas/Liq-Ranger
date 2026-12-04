@@ -2,16 +2,19 @@ use ethers::{providers::Middleware, types::U256};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::common::{
-    abi_bindings::{AaveOracle, IAaveV3Pool, UiPoolDataProvider},
-    get_token_decimals, has_outstanding_debt,
+use crate::{
+    common::{ abi_bindings::{AaveOracle, IAaveV3Pool, UiPoolDataProvider}},
+    helpers::{get_token_decimals, has_outstanding_debt},
 };
 use crate::config::AaveConfig;
-use crate::core::ports::{LendingProtocolReader, ProtocolWatchList};
+
 use crate::core::types::{BorrowerProfile, Protocol, TrackerIdentity};
 
-use super::helpers::aave_math_helpers::*;
+use crate::helpers::aave_math_helpers::*;
 use futures_util::{stream, StreamExt};
+use ports::{LendingProtocolReader, ProtocolWatchList};
+
+use errors::*;
 
 pub struct AaveProtocolAdapter<M: Middleware + 'static> {
     pub pool: IAaveV3Pool<M>,
@@ -58,8 +61,8 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
 
         // 1. Account-level Health Factor Check (Fast Path Exit)
         let (_, _, _, _, _, hf) = match pool.get_user_account_data(borrower).call().await {
-            Ok(data) => data,
-            Err(e) => {
+            std::result::Result::Ok(data) => data,
+            std::result::Result::Err(e) => {
                 tracing::error!(?borrower, error = ?e, "Failed to fetch user account data");
                 return None;
             }
@@ -78,8 +81,8 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
             .call()
             .await
         {
-            Ok(res) => res,
-            Err(e) => {
+            std::result::Result::Ok(res) => res,
+            std::result::Result::Err(e) => {
                 tracing::error!(?borrower, error = ?e, "UiPoolDataProvider call failed");
                 return None;
             }
@@ -106,12 +109,12 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
                     if !user_res.scaled_variable_debt.is_zero() {
                         let candidate_reserve = user_res.underlying_asset;
                         match has_outstanding_debt(borrower, candidate_reserve, &pool, &config).await {
-                            Ok(true) => {
+                            std::result::Result::Ok(true) => {
                                 found_debt = Some(candidate_reserve);
                                 break;
                             }
-                            Ok(false) => continue,
-                            Err(e) => {
+                            std::result::Result::Ok(false) => continue,
+                            std::result::Result::Err(e) => {
                                 tracing::error!(?borrower, ?candidate_reserve, error = ?e, "Failed checking outstanding debt");
                             }
                         }
@@ -142,8 +145,8 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
 
         // 🚨 PREVIOUS SILENT FAILURE POINT 2: compute_debt_to_cover
         let debt_to_cover = match compute_debt_to_cover(borrower, v_debt, hf, client.clone()).await {
-            Ok(debt) => debt,
-            Err(e) => {
+            std::result::Result::Ok(debt) => debt,
+            std::result::Result::Err(e) => {
                 tracing::error!(?borrower, error = ?e, "Failed computing debt to cover");
                 return None;
             }
@@ -166,8 +169,8 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
         )
         .await
         {
-            Ok(cand) => cand,
-            Err(e) => {
+            std::result::Result::Ok(cand) => cand,
+            std::result::Result::Err(e) => {
                 tracing::error!(?borrower, error = ?e, "Failed selecting collateral candidate");
                 return None;
             }
@@ -178,8 +181,8 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
             get_token_decimals(collateral_candidate.asset, client.clone()),
             get_token_decimals(debt_reserve, client.clone())
         ) {
-            Ok(decimals) => decimals,
-            Err(e) => {
+            std::result::Result::Ok(decimals) => decimals,
+            std::result::Result::Err(e) => {
                 tracing::error!(?borrower, error = ?e, "Failed fetching token decimals");
                 return None;
             }
@@ -218,7 +221,7 @@ impl<M: Middleware + 'static> AaveProtocolAdapter<M> {
 
 #[async_trait::async_trait]
 impl<M: Middleware + 'static> LendingProtocolReader for AaveProtocolAdapter<M> {
-    async fn fetch_liquidation_candidates(&self) -> anyhow::Result<Vec<BorrowerProfile>> {
+    async fn fetch_liquidation_candidates(&self) -> Result<Vec<BorrowerProfile>> {
         let tracked_identities = self.watchlist.snapshot();
         if tracked_identities.is_empty() {
             tracing::info!("Aave Liquidator: No borrowers to check");
@@ -229,7 +232,7 @@ impl<M: Middleware + 'static> LendingProtocolReader for AaveProtocolAdapter<M> {
         let unique_borrowers: HashSet<ethers::types::Address> = tracked_identities
             .into_iter()
             .filter_map(|id| match id.parse::<TrackerIdentity>() {
-                Ok(TrackerIdentity::AaveV3 { borrower, .. }) => Some(borrower),
+                std::result::Result::Ok(TrackerIdentity::AaveV3 { borrower, .. }) => Some(borrower),
                 _ => None,
             })
             .collect();
@@ -264,27 +267,5 @@ impl<M: Middleware + 'static> LendingProtocolReader for AaveProtocolAdapter<M> {
         "aave"
     }
 
-    async fn refresh_borrower(&self, identity: &str) -> anyhow::Result<BorrowerProfile> {
-        let (borrower, target_reserve) = match identity.parse::<TrackerIdentity>() {
-            Ok(TrackerIdentity::AaveV3 { borrower, reserve }) => (borrower, Some(reserve)),
-            _ => anyhow::bail!("Invalid tracker identity format: {}", identity),
-        };
 
-        Self::evaluate_borrower(
-            borrower,
-            target_reserve,
-            self.pool.clone(),
-            self.oracle.clone(),
-            self.ui_pool_data_provider.clone(),
-            self.client.clone(),
-            self.config.clone(),
-        )
-        .await
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Position no longer liquidatable for identity: {}",
-                identity
-            )
-        })
-    }
 }

@@ -7,7 +7,8 @@ use dashmap::DashMap;
 use ethers::types::{Address, H256};
 use sled::{Db, Tree};
 
-use crate::core::{ports::ProtocolWatchList, types::TrackerIdentity};
+use crate::core::types::TrackerIdentity;
+use ports::ProtocolWatchList;
 
 /// A watchlist for Morpho positions: borrower → set of market_ids
 pub struct MorphoWatchList {
@@ -16,7 +17,7 @@ pub struct MorphoWatchList {
 }
 
 impl MorphoWatchList {
-    pub fn new(db: Arc<Db>) -> anyhow::Result<Self> {
+    pub fn new(db: Arc<Db>) -> errors::Result<Self> {
         let tree = db.open_tree("morpho:watchlist")?;
         let cache = Arc::new(DashMap::new());
 
@@ -34,7 +35,7 @@ impl MorphoWatchList {
         })
     }
     /// Persist a specific borrower's set to sled
-    async fn persist(&self, borrower: Address) -> anyhow::Result<()> {
+    async fn persist(&self, borrower: Address) -> errors::Result<()> {
         let db = self.db.clone();
         let maybe_set = self.cache.get(&borrower).map(|v| v.value().clone());
 
@@ -45,7 +46,7 @@ impl MorphoWatchList {
             } else {
                 db.remove(borrower.as_bytes())?;
             }
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, errors::Error>(())
         })
         .await??;
 
@@ -76,7 +77,7 @@ impl MorphoWatchList {
 
 #[async_trait]
 impl ProtocolWatchList for MorphoWatchList {
-    async fn add(&self, identity: &str) -> anyhow::Result<()> {
+    async fn add(&self, identity: &str) -> errors::Result<()> {
         if let Ok(TrackerIdentity::MorphoBlue {
             market_id,
             borrower,
@@ -97,7 +98,7 @@ impl ProtocolWatchList for MorphoWatchList {
         Ok(())
     }
 
-    async fn remove(&self, identity: &str) -> anyhow::Result<()> {
+    async fn remove(&self, identity: &str) -> errors::Result<()> {
         if let Ok(TrackerIdentity::MorphoBlue {
             market_id,
             borrower,

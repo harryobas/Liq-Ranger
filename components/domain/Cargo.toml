@@ -1,0 +1,10 @@
+[package]
+name = "domain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+errors = { workspace = true }
+ethers = { workspace = true }
+serde = { workspace = true }
+

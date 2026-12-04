@@ -1,4 +1,4 @@
-use crate::core::ports::Bootstrap;
+use ports::Bootstrap;
 use futures_util::future::try_join_all;
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ pub struct BootstrapExecutor {
 }
 
 impl BootstrapExecutor {
-    pub async fn run_all(&self) -> anyhow::Result<()> {
+    pub async fn run_all(&self) -> errors::Result<()> {
         tracing::info!("Starting bootstrap process for all protocols concurrently...");
 
         // Step 1: Map every dynamic bootstrap instance directly to a scoped, tracked future task
@@ -27,7 +27,7 @@ impl BootstrapExecutor {
                             "Bootstrap worker failure on chain variant [{name}]: {:?}",
                             e
                         );
-                        anyhow::anyhow!("Protocol system [{name}] failed to initialize: {e}")
+                        errors::anyhow!("Protocol system [{name}] failed to initialize: {e}")
                     })
                 })
             })

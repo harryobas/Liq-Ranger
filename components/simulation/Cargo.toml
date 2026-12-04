@@ -1,0 +1,11 @@
+[package]
+name = "simulation"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alloy = { workspace = true }
+revm = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+errors = { workspace = true }

@@ -10,8 +10,10 @@ use ethers::{
 };
 
 use crate::common::abi_bindings::IFlashLiquidator;
-use crate::core::ports::LiquidationContract;
+use ports::LiquidationContract;
 use crate::core::types::{LiquidationJob, LiquidationParams};
+
+use  errors::*;
 
 pub struct FlashLiquidatorAdapter<M> {
     pub contract: Arc<IFlashLiquidator<M>>,
@@ -26,15 +28,15 @@ impl<M: Middleware> FlashLiquidatorAdapter<M> {
         self.contract.address()
     }
 
-    pub fn extract_calldata(
+    fn extract_calldata(
         &self,
         flash_amt: U256,
         params: LiquidationParams,
-    ) -> anyhow::Result<Bytes> {
+    ) -> Result<Bytes> {
         self.contract
             .execute_flash_liquidation(flash_amt, params)
             .calldata()
-            .ok_or_else(|| anyhow::anyhow!("Failed to generate calldata"))
+            .ok_or_else(|| anyhow!("Failed to generate calldata"))
     }
 }
 
@@ -44,7 +46,7 @@ impl<M: Middleware + 'static> LiquidationContract for FlashLiquidatorAdapter<M> 
         &self,
         job: LiquidationJob,
         gas_limit: U256,
-    ) -> anyhow::Result<H256> {
+    ) -> Result<H256> {
         let debt = job.debt_to_cover;
         let params = LiquidationParams::from(job);
         let provider = self.contract.client().clone();
@@ -79,7 +81,7 @@ impl<M: Middleware + 'static> LiquidationContract for FlashLiquidatorAdapter<M> 
         let pending_tx = provider
             .send_transaction(tx_request, None)
             .await
-            .map_err(|e| anyhow::anyhow!("Failed to send tx: {:?}", e))?;
+            .map_err(|e| anyhow!("Failed to send tx: {:?}", e))?;
 
         let tx_hash = *pending_tx;
 
@@ -94,7 +96,7 @@ impl<M: Middleware + 'static> LiquidationContract for FlashLiquidatorAdapter<M> 
                     interval.tick().await;
 
                     match provider.get_transaction_receipt(tx_hash).await {
-                        Ok(Some(receipt)) => {
+                       std::result::Result::Ok(Some(receipt)) => {
                             if receipt.status == Some(1.into()) {
                                 tracing::info!("✅ Liquidation confirmed: {:?}", tx_hash);
                             } else {
@@ -105,10 +107,10 @@ impl<M: Middleware + 'static> LiquidationContract for FlashLiquidatorAdapter<M> 
                             }
                             return;
                         }
-                        Ok(None) => {
+                        std::result::Result::Ok(None) => {
                             // Still pending in mempool, tick again
                         }
-                        Err(e) => {
+                        std::result::Result::Err(e) => {
                             tracing::error!("❌ Error fetching receipt for {:?}: {:?}", tx_hash, e);
                             return;
                         }
@@ -124,4 +126,11 @@ impl<M: Middleware + 'static> LiquidationContract for FlashLiquidatorAdapter<M> 
 
         Ok(tx_hash)
     }
+
+    fn build_call_data(&self, job: LiquidationJob) -> Result<Bytes> {
+        let debt = job.debt_to_cover;
+        let params = LiquidationParams::from(job);
+        self.extract_calldata(debt, params)
+    }
+
 }

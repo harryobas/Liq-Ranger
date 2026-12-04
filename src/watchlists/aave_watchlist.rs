@@ -7,7 +7,7 @@ use dashmap::DashMap;
 use ethers::types::Address;
 use sled::{Db, Tree};
 
-use crate::core::ports::ProtocolWatchList;
+use ports::ProtocolWatchList;
 use crate::core::types::TrackerIdentity;
 
 pub struct AaveWatchList {
@@ -16,7 +16,7 @@ pub struct AaveWatchList {
 }
 
 impl AaveWatchList {
-    pub fn new(db: Arc<Db>) -> anyhow::Result<Self> {
+    pub fn new(db: Arc<Db>) -> errors::Result<Self> {
         let tree = db.open_tree("aave:watchlist")?;
         let cache = Arc::new(DashMap::new());
 
@@ -40,7 +40,7 @@ impl AaveWatchList {
         self.cache.iter().map(|entry| *entry.key()).collect()
     }
 
-    async fn persist(&self, borrower: Address) -> anyhow::Result<()> {
+    async fn persist(&self, borrower: Address) -> errors::Result<()> {
         let db = self.db.clone();
 
         // 1. Serialize in-memory data and drop DashMap reference immediately
@@ -50,7 +50,7 @@ impl AaveWatchList {
         };
 
         // 2. Offload Sled write to blocking thread without blocking on disk flush
-        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        tokio::task::spawn_blocking(move || -> errors::Result<()> {
             if let Some(encoded) = maybe_encoded {
                 db.insert(borrower.as_bytes(), encoded)?;
             } else {
@@ -84,7 +84,7 @@ impl AaveWatchList {
 
 #[async_trait]
 impl ProtocolWatchList for AaveWatchList {
-    async fn add(&self, identity: &str) -> anyhow::Result<()> {
+    async fn add(&self, identity: &str) -> errors::Result<()> {
         let parsed = match TrackerIdentity::from_str(identity) {
             Ok(id) => id,
             Err(e) => {
@@ -110,7 +110,7 @@ impl ProtocolWatchList for AaveWatchList {
         Ok(())
     }
 
-    async fn remove(&self, identity: &str) -> anyhow::Result<()> {
+    async fn remove(&self, identity: &str) -> errors::Result<()> {
         let parsed = match TrackerIdentity::from_str(identity) {
             Ok(id) => id,
             Err(e) => {
