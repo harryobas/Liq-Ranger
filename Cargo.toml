@@ -28,7 +28,6 @@ ports.workspace = true
 simulation.workspace = true
 
 dotenv = "0.15.0"
-reqwest = {version = "0.12.20", default-features = false, features = ["json", "rustls-tls"]}
 serde.workspace = true
 serde_json = "1.0.140"
 tokio .workspace = true
@@ -73,6 +72,6 @@ simulation = { path = "components/simulation" }
 tempfile = "3.23.0"
 
 [profile.release]
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = true

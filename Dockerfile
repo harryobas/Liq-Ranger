@@ -1,5 +1,5 @@
 # --- Stage 1: Chef Base ---
-FROM lukemathwalker/cargo-chef:latest-rust-1.85-bookworm AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-bookworm AS chef
 WORKDIR /app
 
 # Install C/C++ compilation tools required by revm, secp256k1, and OpenSSL bindings
